@@ -1,0 +1,1283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ASCII Ink Portrait</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
+<style>
+    :root {
+        --page: #0b0d12;
+        --panel: #12151d;
+        --line: #232937;
+        --stage: #05060a;
+        --text: #dfe5f0;
+        --muted: #8791a5;
+        --accent: #8d9cff;
+        --accent-ink: #0b0d12;
+        --glyph: #eef2f8;
+        --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body { margin: 0; }
+
+    body {
+        background: var(--page);
+        color: var(--text);
+        font-family: 'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+        font-size: 15px;
+        line-height: 1.5;
+        min-height: 100vh;
+    }
+
+    .app {
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 32px 28px 40px;
+    }
+
+    header { margin-bottom: 28px; }
+
+    h1 {
+        font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+        font-weight: 400;
+        font-size: clamp(34px, 5vw, 52px);
+        line-height: 1.05;
+        letter-spacing: -0.01em;
+        margin: 0 0 6px;
+    }
+
+    header p {
+        margin: 0;
+        color: var(--muted);
+        max-width: 56ch;
+    }
+
+    .layout {
+        display: grid;
+        grid-template-columns: 320px minmax(0, 1fr);
+        gap: 28px;
+        align-items: start;
+    }
+
+    /* ---------- Sidebar ---------- */
+    .sidebar {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        position: sticky;
+        top: 24px;
+    }
+
+    .dropzone {
+        display: block;
+        border: 1.5px dashed #343c50;
+        border-radius: var(--radius);
+        padding: 22px 18px;
+        text-align: center;
+        cursor: pointer;
+        background: var(--panel);
+        transition: border-color .15s, background-color .15s;
+    }
+    .dropzone:hover,
+    .dropzone.dragging { border-color: var(--accent); background: #161a26; }
+    .dropzone:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .dropzone strong { display: block; font-weight: 600; margin-bottom: 2px; overflow-wrap: anywhere; }
+    .dropzone span { color: var(--muted); font-size: 13px; }
+    .dropzone input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+
+    fieldset {
+        border: 0;
+        margin: 0;
+        padding: 0;
+        min-width: 0;
+    }
+    fieldset:disabled { opacity: .45; }
+
+    .group {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 16px 18px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+    }
+    .group + .group { margin-top: 14px; }
+
+    .group-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .group h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--muted);
+    }
+
+    .note {
+        margin: -6px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+    }
+
+    .control label,
+    .switch-row label {
+        display: flex;
+        justify-content: space-between;
+        font-size: 14px;
+        margin-bottom: 8px;
+    }
+    .control output { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 20px;
+        background: transparent;
+        cursor: pointer;
+        margin: 0;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+        height: 3px; background: #2c3447; border-radius: 3px;
+    }
+    input[type="range"]::-moz-range-track {
+        height: 3px; background: #2c3447; border-radius: 3px;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 16px; height: 16px; margin-top: -6.5px;
+        border-radius: 50%; background: var(--accent); border: 0;
+    }
+    input[type="range"]::-moz-range-thumb {
+        width: 16px; height: 16px;
+        border-radius: 50%; background: var(--accent); border: 0;
+    }
+    input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+    .switch-row { display: flex; justify-content: space-between; align-items: center; }
+    .switch-row label { margin: 0; cursor: pointer; flex: 1; }
+
+    .switch {
+        position: relative;
+        width: 40px; height: 22px;
+        flex: none;
+    }
+    .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+    .switch i {
+        position: absolute; inset: 0;
+        background: #2c3447; border-radius: 22px;
+        transition: background-color .15s;
+    }
+    .switch i::after {
+        content: ""; position: absolute; top: 3px; left: 3px;
+        width: 16px; height: 16px; border-radius: 50%;
+        background: var(--text);
+        transition: transform .15s, background-color .15s;
+    }
+    .switch input:checked + i { background: var(--accent); }
+    .switch input:checked + i::after { transform: translateX(18px); background: var(--accent-ink); }
+    .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .actions #drawBtn { flex: 1 1 100%; }
+
+    button {
+        flex: 1;
+        font: inherit;
+        font-weight: 600;
+        padding: 11px 14px;
+        border-radius: 8px;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: background-color .15s, border-color .15s;
+    }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+
+    .primary { background: var(--accent); color: var(--accent-ink); }
+    .primary:hover:not(:disabled) { background: #a3afff; }
+    .secondary { background: transparent; color: var(--text); border-color: #343c50; }
+    .secondary:hover:not(:disabled) { border-color: var(--accent); }
+
+    button.small {
+        flex: none;
+        padding: 4px 10px;
+        font-size: 13px;
+        font-weight: 500;
+        background: transparent;
+        color: var(--accent);
+        border-color: #343c50;
+    }
+    button.small:hover:not(:disabled) { border-color: var(--accent); }
+
+    /* ---------- Stage ---------- */
+    .stage-wrap {
+        display: flex;
+        justify-content: center;
+        min-height: 320px;
+    }
+
+    .stage {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        background: var(--stage);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        overflow: hidden;
+    }
+
+    #asciiOutput {
+        position: absolute;
+        left: 0;
+        top: 0;
+        margin: 0;
+        padding: 0;
+        color: var(--glyph);
+        white-space: pre;
+        font-family: ui-monospace, 'Courier New', Courier, monospace;
+        font-kerning: none;
+        letter-spacing: 0;
+        pointer-events: none;
+        user-select: text;
+    }
+
+    .empty {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 24px;
+        color: var(--muted);
+    }
+    .stage.has-image .empty { display: none; }
+
+    .group-tools { display: flex; gap: 6px; }
+
+    /* ---------- Frame chooser ---------- */
+    dialog {
+        background: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 22px;
+        width: min(920px, 94vw);
+        max-height: 96vh;
+        overflow: auto;
+    }
+    dialog::backdrop { background: rgba(5, 6, 10, .72); }
+    dialog h2 {
+        font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+        font-weight: 400;
+        font-size: 30px;
+        line-height: 1.1;
+        margin: 0 0 4px;
+    }
+    dialog .note { margin: 0 0 14px; }
+
+    .aspects { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .chip {
+        flex: none;
+        padding: 6px 12px;
+        font-size: 13px;
+        font-weight: 500;
+        background: transparent;
+        color: var(--text);
+        border: 1px solid #343c50;
+        border-radius: 999px;
+    }
+    .chip:hover { border-color: var(--accent); }
+    .chip[aria-pressed="true"] { border-color: var(--accent); background: #1b2133; color: var(--accent); }
+
+    .frame-area {
+        position: relative;
+        margin: 0 auto 16px;
+        overflow: hidden;
+        border-radius: 6px;
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: none;
+        background: var(--stage);
+    }
+    .frame-area canvas { display: block; }
+    .cropbox {
+        position: absolute;
+        box-sizing: border-box;
+        border: 2px solid var(--accent);
+        box-shadow: 0 0 0 9999px rgba(5, 6, 10, .62);
+        cursor: move;
+        touch-action: none;
+    }
+    .cropbox:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .handle {
+        position: absolute;
+        width: 22px; height: 22px;
+        background: var(--accent);
+        border: 2px solid var(--accent-ink);
+        border-radius: 50%;
+        touch-action: none;
+    }
+    .handle.nw { left: -12px;  top: -12px;    cursor: nwse-resize; }
+    .handle.ne { right: -12px; top: -12px;    cursor: nesw-resize; }
+    .handle.sw { left: -12px;  bottom: -12px; cursor: nesw-resize; }
+    .handle.se { right: -12px; bottom: -12px; cursor: nwse-resize; }
+
+    @media (max-width: 880px) {
+        .app { padding: 24px 16px 32px; }
+        .layout { grid-template-columns: 1fr; }
+        .sidebar { position: static; }
+        .stage-wrap { order: -1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; }
+    }
+</style>
+</head>
+<body>
+<div class="app">
+    <header>
+        <h1>ASCII Ink Portrait</h1>
+        <p>Turn a portrait into text, then watch it bloom onto the page like ink in water.</p>
+    </header>
+
+    <div class="layout">
+        <aside class="sidebar">
+            <label class="dropzone" id="dropzone">
+                <input type="file" id="imageUpload" accept="image/*">
+                <strong id="dropTitle">Choose a portrait</strong>
+                <span id="dropHint">or drop an image here</span>
+            </label>
+
+            <fieldset id="controls" disabled>
+                <div class="group">
+                    <div class="group-head">
+                        <h2>Picture</h2>
+                        <div class="group-tools">
+                            <button class="small" id="frameBtn" type="button">Choose frame</button>
+                            <button class="small" id="resetBtn" type="button">Reset to auto</button>
+                        </div>
+                    </div>
+                    <p class="note" id="autoNote">Zoom, detail and contrast are set automatically when you load a photo.</p>
+                    <div class="control">
+                        <label for="zoom">Zoom <output id="zoomValue">1.0×</output></label>
+                        <input type="range" id="zoom" min="1" max="6" step="0.01" value="1">
+                    </div>
+                    <div class="control">
+                        <label for="density">Detail <output id="densityValue">300</output></label>
+                        <input type="range" id="density" min="100" max="1200" step="10" value="300">
+                    </div>
+                    <div class="control">
+                        <label for="contrast">Contrast <output id="contrastValue">1.5</output></label>
+                        <input type="range" id="contrast" min="0.5" max="3" step="0.1" value="1.5">
+                    </div>
+                    <div class="switch-row">
+                        <label for="autoLevels">Auto brightness</label>
+                        <span class="switch">
+                            <input type="checkbox" id="autoLevels" checked>
+                            <i></i>
+                        </span>
+                    </div>
+                    <div class="switch-row">
+                        <label for="invert">Invert light and dark</label>
+                        <span class="switch">
+                            <input type="checkbox" id="invert">
+                            <i></i>
+                        </span>
+                    </div>
+                </div>
+
+                <div class="group">
+                    <h2>Ink animation</h2>
+                    <div class="control">
+                        <label for="blob">Blob size <output id="blobValue">400</output></label>
+                        <input type="range" id="blob" min="100" max="1200" step="50" value="400">
+                    </div>
+                    <div class="control">
+                        <label for="duration">Duration <output id="durationValue">6.5 s</output></label>
+                        <input type="range" id="duration" min="2" max="15" step="0.5" value="6.5">
+                    </div>
+                </div>
+
+                <div class="actions" style="margin-top:14px">
+                    <button class="primary" id="drawBtn" type="button">Play animation</button>
+                    <button class="secondary" id="downloadPngBtn" type="button">Download 4K image</button>
+                    <button class="secondary" id="downloadBtn" type="button">Download .txt</button>
+                </div>
+            </fieldset>
+        </aside>
+
+        <div class="stage-wrap" id="stageWrap">
+            <div class="stage" id="stage">
+                <div class="empty">Your portrait will appear here.</div>
+                <pre id="asciiOutput" aria-label="ASCII art portrait"></pre>
+            </div>
+        </div>
+    </div>
+</div>
+
+<dialog id="frameDialog" aria-labelledby="frameTitle">
+    <h2 id="frameTitle">Choose your frame</h2>
+    <p class="note">Drag the box to move it. Drag a corner to resize it. Detail and contrast are retuned for the area you pick.</p>
+    <div class="aspects" id="aspects" role="group" aria-label="Frame shape">
+        <button class="chip" type="button" data-aspect="0.75">Portrait 3:4</button>
+        <button class="chip" type="button" data-aspect="0.8">Portrait 4:5</button>
+        <button class="chip" type="button" data-aspect="1">Square</button>
+        <button class="chip" type="button" data-aspect="photo">Full photo shape</button>
+    </div>
+    <div class="frame-area" id="frameArea">
+        <canvas id="frameCanvas"></canvas>
+        <div class="cropbox" id="cropBox" tabindex="0" aria-label="Frame. Arrow keys move it, plus and minus resize it.">
+            <i class="handle nw" data-corner="nw"></i>
+            <i class="handle ne" data-corner="ne"></i>
+            <i class="handle sw" data-corner="sw"></i>
+            <i class="handle se" data-corner="se"></i>
+        </div>
+    </div>
+    <div class="actions">
+        <button class="secondary" id="frameCancel" type="button">Cancel</button>
+        <button class="primary" id="frameApply" type="button">Use this frame</button>
+    </div>
+</dialog>
+
+<script>
+    const $ = (id) => document.getElementById(id);
+
+    const imageUpload = $('imageUpload');
+    const dropzone = $('dropzone');
+    const stage = $('stage');
+    const output = $('asciiOutput');
+    const controls = $('controls');
+
+    const zoomSlider = $('zoom');
+    const densitySlider = $('density');
+    const contrastSlider = $('contrast');
+    const autoLevelsCheckbox = $('autoLevels');
+    const invertCheckbox = $('invert');
+    const blobSlider = $('blob');
+    const durationSlider = $('duration');
+    const drawBtn = $('drawBtn');
+    const downloadBtn = $('downloadBtn');
+    const downloadPngBtn = $('downloadPngBtn');
+    const resetBtn = $('resetBtn');
+    const frameBtn = $('frameBtn');
+    const autoNote = $('autoNote');
+
+    const ASCII_CHARS = " .:-=+*#%@";
+    const CELL_PX = 2.2;          // target width of one character in screen pixels, used to pick the detail level
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    let source = null;            // the photo, capped at 4096px on its longest side
+    let view = { cx: 0, cy: 0, z: 1, a: 0.8 };   // crop centre, zoom, aspect ratio (width / height)
+    let levels = { lo: 0, hi: 1, gamma: 1 };
+    let auto = null;              // the automatic settings, kept for "Reset to auto"
+    let rows = [];
+    let finalAscii = "";
+    let animFrame = null;
+    let charRatio = 0.6;
+    let pending = null;
+
+    /* ======================================================
+       Text sizing: the stage never changes size with detail
+       ====================================================== */
+    function measureCharRatio() {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-size:100px;' +
+            'font-family:' + getComputedStyle(output).fontFamily;
+        probe.textContent = 'M'.repeat(100);
+        document.body.appendChild(probe);
+        const w = probe.getBoundingClientRect().width / 100 / 100;
+        probe.remove();
+        if (w > 0) charRatio = w;
+    }
+
+    function sizeStage() {
+        stage.style.aspectRatio = view.a.toFixed(4);
+        stage.style.width = 'min(100%, ' + (view.a * 78).toFixed(3) + 'vh)';
+    }
+
+    function fitText() {
+        if (!rows.length) return;
+        const cols = rows[0].length;
+        const fontSize = stage.clientWidth / (cols * charRatio);
+        const cellW = fontSize * charRatio;
+        const lineH = cellW * 2;
+        output.style.fontSize = fontSize + 'px';
+        output.style.lineHeight = lineH + 'px';
+        output.style.top = Math.max(0, (stage.clientHeight - rows.length * lineH) / 2) + 'px';
+    }
+
+    new ResizeObserver(fitText).observe(stage);
+
+    /* ======================================================
+       Cropping (zoom) and drawing the cropped photo
+       ====================================================== */
+    function getCrop() {
+        const iw = source.width, ih = source.height;
+        const baseH = Math.min(ih, iw / view.a);
+        const h = baseH / view.z;
+        const w = h * view.a;
+        return {
+            sx: clamp(view.cx - w / 2, 0, iw - w),
+            sy: clamp(view.cy - h / 2, 0, ih - h),
+            sw: w,
+            sh: h
+        };
+    }
+
+    // Shrinks in halves so large photos stay smooth instead of aliasing.
+    function drawCropScaled(targetCtx, tw, th) {
+        const { sx, sy, sw, sh } = getCrop();
+        let src = source, x = sx, y = sy, w = sw, h = sh;
+        while (w / 2 > tw && h / 2 > th) {
+            const nw = Math.max(tw, Math.round(w / 2));
+            const nh = Math.max(th, Math.round(h / 2));
+            const tmp = document.createElement('canvas');
+            tmp.width = nw; tmp.height = nh;
+            const tctx = tmp.getContext('2d');
+            tctx.imageSmoothingQuality = 'high';
+            tctx.drawImage(src, x, y, w, h, 0, 0, nw, nh);
+            src = tmp; x = 0; y = 0; w = nw; h = nh;
+        }
+        targetCtx.imageSmoothingQuality = 'high';
+        targetCtx.drawImage(src, x, y, w, h, 0, 0, tw, th);
+    }
+
+    function makeSource(img) {
+        const scale = Math.min(1, 4096 / Math.max(img.width, img.height));
+        if (scale === 1) return img;
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        const cx = c.getContext('2d');
+        cx.imageSmoothingQuality = 'high';
+        cx.drawImage(img, 0, 0, c.width, c.height);
+        return c;
+    }
+
+    /* ======================================================
+       Automatic analysis: find the face, then tune the picture
+       ====================================================== */
+
+    // Skin-tone search (YCbCr), returns the most likely head box in source pixels.
+    function findSkinHead(data, w, h, k) {
+        const n = w * h;
+        const mask = new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+            const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+            const y = 0.299 * r + 0.587 * g + 0.114 * b;
+            const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+            const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+            if (y > 45 && cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173) mask[i] = 1;
+        }
+        // Grow the mask by one cell so broken skin patches join up.
+        const dil = new Uint8Array(n);
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                if (!mask[y * w + x]) continue;
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        const yy = y + dy, xx = x + dx;
+                        if (yy >= 0 && yy < h && xx >= 0 && xx < w) dil[yy * w + xx] = 1;
+                    }
+                }
+            }
+        }
+        const seen = new Uint8Array(n);
+        const stack = [];
+        let best = null, bestScore = 0;
+        for (let s = 0; s < n; s++) {
+            if (!dil[s] || seen[s]) continue;
+            let area = 0, minX = w, maxX = 0, minY = h, maxY = 0, sumX = 0, sumY = 0;
+            stack.push(s); seen[s] = 1;
+            while (stack.length) {
+                const p = stack.pop();
+                const py = (p / w) | 0, px = p - py * w;
+                area++; sumX += px; sumY += py;
+                if (px < minX) minX = px; if (px > maxX) maxX = px;
+                if (py < minY) minY = py; if (py > maxY) maxY = py;
+                if (px > 0 && dil[p - 1] && !seen[p - 1]) { seen[p - 1] = 1; stack.push(p - 1); }
+                if (px < w - 1 && dil[p + 1] && !seen[p + 1]) { seen[p + 1] = 1; stack.push(p + 1); }
+                if (py > 0 && dil[p - w] && !seen[p - w]) { seen[p - w] = 1; stack.push(p - w); }
+                if (py < h - 1 && dil[p + w] && !seen[p + w]) { seen[p + w] = 1; stack.push(p + w); }
+            }
+            const frac = area / n;
+            if (frac < 0.012 || frac > 0.85) continue;
+            const dx = sumX / area / w - 0.5, dy = sumY / area / h - 0.5;
+            const dist = Math.min(1, Math.sqrt(dx * dx + dy * dy) * 1.4);
+            const score = area * (1 - 0.8 * dist);
+            if (score > bestScore) {
+                bestScore = score;
+                best = { minX, maxX, minY, maxY };
+            }
+        }
+        if (!best) return null;
+        const bw = best.maxX - best.minX + 1;
+        const bh = best.maxY - best.minY + 1;
+        const headH = Math.min(bh, bw * 1.35);   // skin often continues down the neck and chest
+        return {
+            x: best.minX * k,
+            y: (best.minY - headH * 0.12) * k,   // make room for hair above the forehead
+            w: bw * k,
+            h: headH * 1.12 * k
+        };
+    }
+
+    // Fallback: the busiest area of the picture, weighted toward the centre.
+    function findBusyArea(gray, w, h, k) {
+        let sw = 0, mx = 0, my = 0;
+        const wt = new Float32Array(w * h);
+        for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+                const gx = gray[y * w + x + 1] - gray[y * w + x - 1];
+                const gy = gray[(y + 1) * w + x] - gray[(y - 1) * w + x];
+                const px = x / w - 0.5, py = y / h - 0.5;
+                const centre = Math.exp(-(px * px + py * py) / (2 * 0.3 * 0.3));
+                const v = (gx * gx + gy * gy) * centre;
+                wt[y * w + x] = v;
+                sw += v; mx += v * x; my += v * y;
+            }
+        }
+        if (sw <= 0) return null;
+        mx /= sw; my /= sw;
+        let vx = 0, vy = 0;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const v = wt[y * w + x];
+                vx += v * (x - mx) * (x - mx);
+                vy += v * (y - my) * (y - my);
+            }
+        }
+        const sx = Math.sqrt(vx / sw), sy = Math.sqrt(vy / sw);
+        return { x: (mx - 1.8 * sx) * k, y: (my - 1.8 * sy) * k, w: 3.6 * sx * k, h: 3.6 * sy * k };
+    }
+
+    // Measures the cropped region: brightness range, mid-tone, contrast and edge density.
+    function measureTone() {
+        const tw = 128;
+        const th = Math.max(8, Math.round(tw / view.a));
+        const c = document.createElement('canvas');
+        c.width = tw; c.height = th;
+        const cx = c.getContext('2d', { willReadFrequently: true });
+        drawCropScaled(cx, tw, th);
+        const d = cx.getImageData(0, 0, tw, th).data;
+
+        const gray = new Float32Array(tw * th);
+        const hist = new Uint32Array(256);
+        for (let i = 0; i < gray.length; i++) {
+            const g = (d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114) / 255;
+            gray[i] = g;
+            hist[Math.min(255, Math.round(g * 255))]++;
+        }
+        // 1st and 99th percentile become pure black and pure white.
+        const total = gray.length;
+        let acc = 0, lo = 0, hi = 1;
+        for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= total * 0.01) { lo = i / 255; break; } }
+        acc = 0;
+        for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc >= total * 0.01) { hi = i / 255; break; } }
+        if (hi - lo < 0.15) { const mid = (hi + lo) / 2; lo = Math.max(0, mid - 0.075); hi = Math.min(1, mid + 0.075); }
+        const range = Math.max(0.05, hi - lo);
+
+        const stretched = new Float32Array(gray.length);
+        for (let i = 0; i < gray.length; i++) stretched[i] = clamp((gray[i] - lo) / range, 0, 1);
+
+        // Gamma moves the average of the face area toward mid-grey.
+        let sum = 0, cnt = 0;
+        for (let y = Math.floor(th * 0.2); y < Math.floor(th * 0.7); y++) {
+            for (let x = Math.floor(tw * 0.25); x < Math.floor(tw * 0.75); x++) {
+                sum += stretched[y * tw + x]; cnt++;
+            }
+        }
+        const mean = clamp(sum / Math.max(1, cnt), 0.05, 0.95);
+        const gamma = clamp(Math.log(0.5) / Math.log(mean), 0.7, 1.4);
+
+        // Spread of the tones after those two steps decides how much extra contrast to add.
+        let m = 0;
+        const adj = new Float32Array(gray.length);
+        for (let i = 0; i < adj.length; i++) { adj[i] = Math.pow(stretched[i], gamma); m += adj[i]; }
+        m /= adj.length;
+        let v = 0;
+        for (let i = 0; i < adj.length; i++) v += (adj[i] - m) * (adj[i] - m);
+        const std = Math.max(0.05, Math.sqrt(v / adj.length));
+        const contrast = clamp(Math.round((0.30 / std) * 10) / 10, 1.2, 2.2);
+
+        // Busy pictures (hair, texture, sharp edges) get more characters.
+        let grad = 0;
+        for (let y = 1; y < th - 1; y++) {
+            for (let x = 1; x < tw - 1; x++) {
+                grad += Math.abs(adj[y * tw + x + 1] - adj[y * tw + x - 1]) +
+                        Math.abs(adj[(y + 1) * tw + x] - adj[(y - 1) * tw + x]);
+            }
+        }
+        const edge = clamp((grad / ((tw - 2) * (th - 2))) / 0.08, 0, 1);
+
+        return { lo, hi, gamma, contrast, edge };
+    }
+
+    async function analyze() {
+        const iw = source.width, ih = source.height;
+        const scale = Math.min(1, 160 / Math.max(iw, ih));
+        const sw = Math.max(8, Math.round(iw * scale));
+        const sh = Math.max(8, Math.round(ih * scale));
+        const sc = document.createElement('canvas');
+        sc.width = sw; sc.height = sh;
+        const sctx = sc.getContext('2d', { willReadFrequently: true });
+        sctx.drawImage(source, 0, 0, sw, sh);
+        const data = sctx.getImageData(0, 0, sw, sh).data;
+        const k = iw / sw;
+
+        // 1. Find the head. Use the browser's face detector when it exists, then skin tones, then the busiest area.
+        let head = null, method = 'none';
+        if ('FaceDetector' in window) {
+            try {
+                const faces = await new FaceDetector({ fastMode: true, maxDetectedFaces: 6 }).detect(source);
+                if (faces.length) {
+                    const f = faces.reduce((p, q) =>
+                        q.boundingBox.width * q.boundingBox.height > p.boundingBox.width * p.boundingBox.height ? q : p);
+                    const b = f.boundingBox;
+                    head = { x: b.x - b.width * 0.15, y: b.y - b.height * 0.25, w: b.width * 1.3, h: b.height * 1.4 };
+                    method = 'face';
+                }
+            } catch (e) { /* not supported: fall through */ }
+        }
+        if (!head) {
+            head = findSkinHead(data, sw, sh, k);
+            if (head) method = 'face';
+        }
+        if (!head) {
+            const gray = new Float32Array(sw * sh);
+            for (let i = 0; i < gray.length; i++) {
+                gray[i] = (data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114) / 255;
+            }
+            head = findBusyArea(gray, sw, sh, k);
+            if (head) method = 'area';
+        }
+
+        // 2. Pick the crop: portrait-shaped, with the head about 40% of the frame height.
+        const a = clamp(iw / ih, 0.75, 1);
+        const baseH = Math.min(ih, iw / a);
+        const v = { cx: iw / 2, cy: ih / 2, z: 1, a };
+        if (head) {
+            const hcx = head.x + head.w / 2, hcy = head.y + head.h / 2;
+            if (method === 'face') {
+                const wantH = Math.max(head.h * 2.5, (head.w * 2.0) / a);
+                v.z = clamp(baseH / wantH, 1, 4);
+                v.cx = hcx;
+                v.cy = hcy + 0.1 * (baseH / v.z);
+            } else {
+                const wantH = Math.max(head.h, head.w / a) * 1.1;
+                v.z = clamp(baseH / wantH, 1, 2);
+                v.cx = hcx; v.cy = hcy;
+            }
+            v.z = Math.round(v.z * 20) / 20;
+        }
+        view = v;
+
+        // 3. Brightness, contrast and detail for exactly that crop.
+        const tone = measureTone();
+        return { view: { ...v }, method, tone };
+    }
+
+    function fallbackAuto() {
+        const iw = source.width, ih = source.height;
+        view = { cx: iw / 2, cy: ih / 2, z: 1, a: clamp(iw / ih, 0.75, 1) };
+        const tone = measureTone();
+        return { view: { ...view }, method: 'none', tone };
+    }
+
+    function setSlider(slider, outId, value, text) {
+        slider.value = value;
+        $(outId).textContent = text !== undefined ? text : slider.value;
+    }
+
+    function applyAuto(a, manual = false) {
+        view = { ...a.view };
+        levels = { lo: a.tone.lo, hi: a.tone.hi, gamma: a.tone.gamma };
+        sizeStage();
+
+        // Detail: enough characters that each one is about CELL_PX wide on screen, but never more than the photo holds.
+        const wanted = ((stage.clientWidth * (window.devicePixelRatio || 1)) / CELL_PX) * (0.9 + 0.3 * a.tone.edge);
+        const cropPx = Math.round(getCrop().sw);
+        const detail = clamp(Math.round(wanted / 10) * 10, 120, Math.max(120, Math.min(1200, cropPx)));
+
+        setSlider(zoomSlider, 'zoomValue', view.z, view.z.toFixed(1) + '×');
+        setSlider(densitySlider, 'densityValue', detail);
+        setSlider(contrastSlider, 'contrastValue', a.tone.contrast, a.tone.contrast.toFixed(1));
+        autoLevelsCheckbox.checked = true;
+
+        const note = a.method === 'manual'
+            ? 'Your frame is applied and detail and contrast are retuned for it. Reset to auto brings back the automatic frame.'
+            : a.method === 'face'
+                ? 'Face found and framed. Zoom, detail and contrast are tuned for this photo.'
+                : a.method === 'area'
+                    ? 'No face found, so the busiest area is framed. Detail and contrast are tuned for this photo.'
+                    : 'Detail and contrast are tuned for this photo.';
+        autoNote.textContent = note;
+
+        if (!manual) {
+            invertCheckbox.checked = false;
+            auto = { view: { ...view }, detail, contrast: a.tone.contrast, levels: { ...levels }, note };
+        }
+        buildAscii();
+        showStatic();
+    }
+
+    /* ======================================================
+       Image -> ASCII
+       ====================================================== */
+    function buildAscii() {
+        const detail = parseInt(densitySlider.value, 10);
+        const contrast = parseFloat(contrastSlider.value);
+        const inverted = invertCheckbox.checked;
+        const useLevels = autoLevelsCheckbox.checked;
+        const range = Math.max(0.05, levels.hi - levels.lo);
+
+        const height = Math.max(1, Math.round(detail / view.a / 2));
+        const c = document.createElement('canvas');
+        c.width = detail; c.height = height;
+        const cx = c.getContext('2d', { willReadFrequently: true });
+        drawCropScaled(cx, detail, height);
+        const px = cx.getImageData(0, 0, detail, height).data;
+
+        const lines = [];
+        for (let y = 0; y < height; y++) {
+            let line = "";
+            for (let x = 0; x < detail; x++) {
+                const i = (y * detail + x) * 4;
+                let g = (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114) / 255;
+                if (useLevels) {
+                    g = clamp((g - levels.lo) / range, 0, 1);
+                    g = Math.pow(g, levels.gamma);
+                }
+                g = clamp((g - 0.5) * contrast + 0.5, 0, 1);
+                if (inverted) g = 1 - g;
+                line += ASCII_CHARS[Math.floor(g * (ASCII_CHARS.length - 1))];
+            }
+            lines.push(line);
+        }
+        rows = lines;
+        finalAscii = lines.join('\n');
+    }
+
+    function showStatic() {
+        output.textContent = finalAscii;
+        fitText();
+    }
+
+    function refresh() {
+        if (!source) return;
+        stopAnimation();
+        buildAscii();
+        showStatic();
+    }
+
+    function scheduleRefresh() {
+        if (pending) return;
+        pending = requestAnimationFrame(() => { pending = null; refresh(); });
+    }
+
+    zoomSlider.addEventListener('input', () => {
+        view.z = parseFloat(zoomSlider.value);
+        $('zoomValue').textContent = view.z.toFixed(1) + '×';
+        scheduleRefresh();
+    });
+    densitySlider.addEventListener('input', () => {
+        $('densityValue').textContent = densitySlider.value;
+        scheduleRefresh();
+    });
+    contrastSlider.addEventListener('input', () => {
+        $('contrastValue').textContent = contrastSlider.value;
+        scheduleRefresh();
+    });
+    autoLevelsCheckbox.addEventListener('change', scheduleRefresh);
+    invertCheckbox.addEventListener('change', scheduleRefresh);
+
+    blobSlider.addEventListener('input', () => { $('blobValue').textContent = blobSlider.value; });
+    durationSlider.addEventListener('input', () => {
+        $('durationValue').textContent = parseFloat(durationSlider.value).toFixed(1) + ' s';
+    });
+
+    resetBtn.addEventListener('click', () => {
+        if (!auto) return;
+        stopAnimation();
+        view = { ...auto.view };
+        levels = { ...auto.levels };
+        sizeStage();
+        autoNote.textContent = auto.note;
+        setSlider(zoomSlider, 'zoomValue', view.z, view.z.toFixed(1) + '×');
+        setSlider(densitySlider, 'densityValue', auto.detail);
+        setSlider(contrastSlider, 'contrastValue', auto.contrast, auto.contrast.toFixed(1));
+        autoLevelsCheckbox.checked = true;
+        invertCheckbox.checked = false;
+        buildAscii();
+        showStatic();
+    });
+
+    /* ======================================================
+       Upload
+       ====================================================== */
+    function loadFile(file) {
+        if (!file || !file.type.startsWith('image/')) return;
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = async () => {
+            URL.revokeObjectURL(url);
+            stopAnimation();
+            source = makeSource(img);
+            stage.classList.add('has-image');
+            controls.disabled = false;
+            $('dropTitle').textContent = file.name;
+            $('dropHint').textContent = 'Choose or drop another image';
+
+            let result;
+            try { result = await analyze(); } catch (e) { result = fallbackAuto(); }
+            applyAuto(result);
+            requestAnimationFrame(() => { fitText(); play(); });
+        };
+        img.src = url;
+    }
+
+    imageUpload.addEventListener('change', (e) => loadFile(e.target.files[0]));
+
+    ['dragenter', 'dragover'].forEach(ev => dropzone.addEventListener(ev, (e) => {
+        e.preventDefault(); dropzone.classList.add('dragging');
+    }));
+    ['dragleave', 'drop'].forEach(ev => dropzone.addEventListener(ev, (e) => {
+        e.preventDefault(); dropzone.classList.remove('dragging');
+    }));
+    dropzone.addEventListener('drop', (e) => loadFile(e.dataTransfer.files[0]));
+
+    /* ======================================================
+       Round ink animation
+       ====================================================== */
+    function stopAnimation() {
+        if (animFrame) cancelAnimationFrame(animFrame);
+        animFrame = null;
+        drawBtn.textContent = 'Play animation';
+    }
+
+    function play() {
+        if (!finalAscii) return;
+        stopAnimation();
+
+        if (reduceMotion.matches) { showStatic(); return; }
+
+        const R = rows.length;
+        const C = rows[0].length;
+
+        const perDrop = parseInt(blobSlider.value, 10);
+        const numDroplets = Math.min(400, Math.max(40, Math.floor((R * C) / perDrop)));
+        const droplets = [];
+        for (let i = 0; i < numDroplets; i++) {
+            droplets.push({ r: Math.random() * R, c: Math.random() * C, delay: Math.random() * 25 });
+        }
+
+        // Rows count double because characters are about twice as tall as wide, which keeps the circles round.
+        const NOISE = 2;
+        const S = R * C > 250000 ? 2 : 1;     // big grids: measure distance on a coarser grid, add noise per cell
+        const CR = Math.ceil(R / S), CC = Math.ceil(C / S);
+        const coarse = new Float32Array(CR * CC);
+        for (let r = 0; r < CR; r++) {
+            for (let c = 0; c < CC; c++) {
+                let best = Infinity;
+                const rr = r * S, cc = c * S;
+                for (let k = 0; k < numDroplets; k++) {
+                    const d = droplets[k];
+                    const dx = cc - d.c;
+                    const dy = (rr - d.r) * 2;
+                    const dist = Math.sqrt(dx * dx + dy * dy) + d.delay;
+                    if (dist < best) best = dist;
+                }
+                coarse[r * CC + c] = best;
+            }
+        }
+        const arrival = new Float32Array(R * C);
+        let maxT = 0;
+        for (let r = 0; r < R; r++) {
+            const cr = ((r / S) | 0) * CC;
+            for (let c = 0; c < C; c++) {
+                const t = coarse[cr + ((c / S) | 0)] + Math.random() * NOISE;
+                arrival[r * C + c] = t;
+                if (t > maxT) maxT = t;
+            }
+        }
+
+        const B = 1000;
+        const bucketOf = (t) => Math.min(B - 1, Math.floor((t / maxT) * B));
+        const cum = new Uint32Array(B);
+        for (let i = 0; i < arrival.length; i++) cum[bucketOf(arrival[i])]++;
+        for (let b = 1; b < B; b++) cum[b] += cum[b - 1];
+        const fill = new Uint32Array(B);
+        const order = new Uint32Array(arrival.length);
+        for (let i = 0; i < arrival.length; i++) {
+            const b = bucketOf(arrival[i]);
+            order[(b === 0 ? 0 : cum[b - 1]) + fill[b]++] = i;
+        }
+
+        const grid = rows.map(() => new Array(C).fill(' '));
+        const rowText = rows.map(() => ' '.repeat(C));
+        const duration = parseFloat(durationSlider.value) * 1000;
+        const start = performance.now();
+        let revealed = 0;
+
+        output.textContent = rowText.join('\n');
+        fitText();
+        drawBtn.textContent = 'Stop and reveal';
+
+        function step(now) {
+            const progress = Math.min(1, (now - start) / duration);
+            const target = cum[Math.min(B - 1, Math.floor(progress * B))];
+            const dirty = new Set();
+
+            while (revealed < target) {
+                const idx = order[revealed++];
+                const r = (idx / C) | 0;
+                const c = idx - r * C;
+                grid[r][c] = rows[r][c];
+                dirty.add(r);
+            }
+            dirty.forEach(r => { rowText[r] = grid[r].join(''); });
+            if (dirty.size) output.textContent = rowText.join('\n');
+
+            if (progress < 1) {
+                animFrame = requestAnimationFrame(step);
+            } else {
+                animFrame = null;
+                showStatic();
+                drawBtn.textContent = 'Play animation';
+            }
+        }
+        animFrame = requestAnimationFrame(step);
+    }
+
+    drawBtn.addEventListener('click', () => {
+        if (animFrame) { stopAnimation(); showStatic(); }
+        else play();
+    });
+
+    /* ======================================================
+       Download
+       ====================================================== */
+    downloadBtn.addEventListener('click', () => {
+        if (!finalAscii) return;
+        const blob = new Blob([finalAscii], { type: 'text/plain;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'ascii_portrait.txt';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+
+    // Draws the ASCII as real glyphs on a 3840 px tall canvas, so it stays sharp at any zoom.
+    downloadPngBtn.addEventListener('click', () => {
+        if (!rows.length) return;
+        const cols = rows[0].length;
+        const H = 3840;
+        const W = Math.round(H * view.a);
+        const cellW = W / cols;
+        const cellH = cellW * 2;
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const g = c.getContext('2d');
+        g.fillStyle = '#05060a';
+        g.fillRect(0, 0, W, H);
+        g.fillStyle = '#eef2f8';
+        g.font = (cellW / charRatio) + 'px ' + getComputedStyle(output).fontFamily;
+        g.textBaseline = 'middle';
+        if ('fontKerning' in g) g.fontKerning = 'none';
+        const top = (H - rows.length * cellH) / 2;
+        for (let r = 0; r < rows.length; r++) g.fillText(rows[r], 0, top + r * cellH + cellH / 2);
+        c.toBlob((blob) => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'ascii_portrait_4k.png';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }, 'image/png');
+    });
+
+    /* ======================================================
+       Choose your own frame
+       ====================================================== */
+    const frameDialog = $('frameDialog');
+    const frameCanvas = $('frameCanvas');
+    const frameArea = $('frameArea');
+    const cropBox = $('cropBox');
+    const aspectChips = Array.from(document.querySelectorAll('#aspects .chip'));
+    let fr = null;   // { x, y, w, h, a, k, drag } in source pixels; k = screen pixels per source pixel
+
+    function frameMin(a) {
+        const baseH = Math.min(source.height, source.width / a);
+        const h = baseH / 6;                       // the zoom slider stops at 6×
+        return { w: h * a, h };
+    }
+
+    function frameDraw() {
+        cropBox.style.left = fr.x * fr.k + 'px';
+        cropBox.style.top = fr.y * fr.k + 'px';
+        cropBox.style.width = fr.w * fr.k + 'px';
+        cropBox.style.height = fr.h * fr.k + 'px';
+        aspectChips.forEach(chip => {
+            const v = chip.dataset.aspect === 'photo' ? source.width / source.height : parseFloat(chip.dataset.aspect);
+            chip.setAttribute('aria-pressed', Math.abs(v - fr.a) < 0.005 ? 'true' : 'false');
+        });
+    }
+
+    function frameLayout() {
+        const iw = source.width, ih = source.height;
+        const maxW = Math.min(window.innerWidth * 0.9 - 48, 860);
+        const maxH = window.innerHeight * 0.55;
+        fr.k = Math.min(maxW / iw, maxH / ih);
+        const dw = Math.round(iw * fr.k), dh = Math.round(ih * fr.k);
+        const dpr = window.devicePixelRatio || 1;
+        frameArea.style.width = dw + 'px';
+        frameArea.style.height = dh + 'px';
+        frameCanvas.width = Math.round(dw * dpr);
+        frameCanvas.height = Math.round(dh * dpr);
+        frameCanvas.style.width = dw + 'px';
+        frameCanvas.style.height = dh + 'px';
+        const g = frameCanvas.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(source, 0, 0, frameCanvas.width, frameCanvas.height);
+        frameDraw();
+    }
+
+    function frameSetAspect(a) {
+        const iw = source.width, ih = source.height;
+        const cx = fr.x + fr.w / 2, cy = fr.y + fr.h / 2;
+        let w = Math.min(fr.h * a, iw, ih * a);          // keep the height, fit inside the photo
+        w = Math.max(w, frameMin(a).w);
+        const h = w / a;
+        fr.a = a; fr.w = w; fr.h = h;
+        fr.x = clamp(cx - w / 2, 0, iw - w);
+        fr.y = clamp(cy - h / 2, 0, ih - h);
+        frameDraw();
+    }
+
+    function frameScale(f) {
+        const iw = source.width, ih = source.height;
+        const cx = fr.x + fr.w / 2, cy = fr.y + fr.h / 2;
+        const w = Math.min(Math.min(iw, ih * fr.a), Math.max(frameMin(fr.a).w, fr.w * f));
+        const h = w / fr.a;
+        fr.w = w; fr.h = h;
+        fr.x = clamp(cx - w / 2, 0, iw - w);
+        fr.y = clamp(cy - h / 2, 0, ih - h);
+        frameDraw();
+    }
+
+    function openFrameEditor() {
+        if (!source) return;
+        stopAnimation();
+        const c = getCrop();
+        fr = { x: c.sx, y: c.sy, w: c.sw, h: c.sh, a: view.a, k: 1, drag: null };
+        frameDialog.showModal();
+        frameLayout();
+        cropBox.focus({ preventScroll: true });
+    }
+
+    cropBox.addEventListener('pointerdown', (e) => {
+        if (!fr) return;
+        fr.drag = {
+            corner: e.target.dataset.corner || null,
+            sx: e.clientX, sy: e.clientY,
+            rect: { x: fr.x, y: fr.y, w: fr.w, h: fr.h }
+        };
+        cropBox.setPointerCapture(e.pointerId);
+        e.preventDefault();
+    });
+
+    cropBox.addEventListener('pointermove', (e) => {
+        if (!fr || !fr.drag) return;
+        const d = fr.drag, iw = source.width, ih = source.height, a = fr.a;
+        if (!d.corner) {
+            const dx = (e.clientX - d.sx) / fr.k, dy = (e.clientY - d.sy) / fr.k;
+            fr.x = clamp(d.rect.x + dx, 0, iw - d.rect.w);
+            fr.y = clamp(d.rect.y + dy, 0, ih - d.rect.h);
+        } else {
+            const east = d.corner.includes('e'), south = d.corner.includes('s');
+            const ax = east ? d.rect.x : d.rect.x + d.rect.w;     // the opposite corner stays put
+            const ay = south ? d.rect.y : d.rect.y + d.rect.h;
+            const box = frameArea.getBoundingClientRect();
+            const px = (e.clientX - box.left) / fr.k, py = (e.clientY - box.top) / fr.k;
+            const availW = east ? iw - ax : ax;
+            const availH = south ? ih - ay : ay;
+            let w = Math.max(Math.abs(px - ax), Math.abs(py - ay) * a);
+            w = Math.min(Math.min(availW, availH * a), Math.max(frameMin(a).w, w));
+            const h = w / a;
+            fr.w = w; fr.h = h;
+            fr.x = east ? ax : ax - w;
+            fr.y = south ? ay : ay - h;
+        }
+        frameDraw();
+    });
+
+    ['pointerup', 'pointercancel'].forEach(ev => cropBox.addEventListener(ev, () => { if (fr) fr.drag = null; }));
+
+    cropBox.addEventListener('keydown', (e) => {
+        if (!fr) return;
+        const step = (e.shiftKey ? 0.1 : 0.02) * fr.w;
+        const iw = source.width, ih = source.height;
+        let handled = true;
+        if (e.key === 'ArrowLeft') fr.x = clamp(fr.x - step, 0, iw - fr.w);
+        else if (e.key === 'ArrowRight') fr.x = clamp(fr.x + step, 0, iw - fr.w);
+        else if (e.key === 'ArrowUp') fr.y = clamp(fr.y - step, 0, ih - fr.h);
+        else if (e.key === 'ArrowDown') fr.y = clamp(fr.y + step, 0, ih - fr.h);
+        else if (e.key === '+' || e.key === '=') { frameScale(1 / 1.06); return e.preventDefault(); }
+        else if (e.key === '-' || e.key === '_') { frameScale(1.06); return e.preventDefault(); }
+        else handled = false;
+        if (handled) { e.preventDefault(); frameDraw(); }
+    });
+
+    aspectChips.forEach(chip => chip.addEventListener('click', () => {
+        if (!fr) return;
+        frameSetAspect(chip.dataset.aspect === 'photo' ? source.width / source.height : parseFloat(chip.dataset.aspect));
+    }));
+
+    $('frameCancel').addEventListener('click', () => { frameDialog.close(); fr = null; });
+    frameDialog.addEventListener('close', () => { fr = null; });
+    window.addEventListener('resize', () => { if (fr && frameDialog.open) frameLayout(); });
+
+    $('frameApply').addEventListener('click', () => {
+        if (!fr) return;
+        const rect = { x: fr.x, y: fr.y, w: fr.w, h: fr.h }, a = fr.a;
+        frameDialog.close();
+        fr = null;
+
+        // Turn the chosen rectangle into a centre, zoom and aspect, then retune brightness, contrast and detail for it.
+        const baseH = Math.min(source.height, source.width / a);
+        view = {
+            cx: rect.x + rect.w / 2,
+            cy: rect.y + rect.h / 2,
+            z: Math.round(clamp(baseH / rect.h, 1, 6) * 100) / 100,
+            a
+        };
+        sizeStage();
+        applyAuto({ view: { ...view }, method: 'manual', tone: measureTone() }, true);
+        requestAnimationFrame(() => { fitText(); play(); });
+    });
+
+    frameBtn.addEventListener('click', openFrameEditor);
+
+    measureCharRatio();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measureCharRatio(); fitText(); });
+    window.addEventListener('resize', fitText);
+</script>
+</body>
+</html>
