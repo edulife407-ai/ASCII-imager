@@ -223,9 +223,18 @@
     /* ---------- Stage ---------- */
     .stage-wrap {
         display: flex;
-        justify-content: center;
+        flex-direction: column;
+        align-items: center;
         min-height: 320px;
     }
+
+    .hint {
+        margin: 10px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+        text-align: center;
+    }
+    .hint[hidden], .hint:empty { display: none; }
 
     .stage {
         position: relative;
@@ -236,6 +245,38 @@
         border-radius: var(--radius);
         overflow: hidden;
     }
+
+    .stage.has-image { cursor: grab; touch-action: none; }
+    .stage.dragging { cursor: grabbing; }
+
+    .stage-toggle {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 10px 6px 14px;
+        background: rgba(18, 21, 29, .8);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        -webkit-backdrop-filter: blur(6px);
+        backdrop-filter: blur(6px);
+    }
+    .stage:not(.has-image) .stage-toggle { display: none; }
+
+    #glCanvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: none;
+    }
+    .stage:not(.has-image) #glCanvas { visibility: hidden; }
 
     #asciiOutput {
         position: absolute;
@@ -384,8 +425,8 @@
                         <input type="range" id="contrast" min="0.5" max="3" step="0.1" value="1.5">
                     </div>
                     <div class="control">
-                        <label for="brightness">Brightness <output id="brightnessValue">1.00</output></label>
-                        <input type="range" id="brightness" min="0.5" max="2.5" step="0.05" value="1">
+                        <label for="brightness">Brightness <output id="brightnessValue">auto</output></label>
+                        <input type="range" id="brightness" min="-100" max="100" step="1" value="0">
                     </div>
                     <div class="switch-row">
                         <label for="autoLevels">Auto brightness</label>
@@ -401,6 +442,22 @@
                             <i></i>
                         </span>
                     </div>
+                </div>
+
+                <div class="group">
+                    <h2>Hologram</h2>
+                    <div class="control">
+                        <label for="depth">Depth <output id="depthValue">60</output></label>
+                        <input type="range" id="depth" min="0" max="100" step="1" value="60">
+                    </div>
+                    <div class="switch-row">
+                        <label for="sway">Gentle sway</label>
+                        <span class="switch">
+                            <input type="checkbox" id="sway" checked>
+                            <i></i>
+                        </span>
+                    </div>
+                    <button class="secondary" id="gyroBtn" type="button" hidden>Tilt with your phone</button>
                 </div>
 
                 <div class="group">
@@ -426,8 +483,18 @@
         <div class="stage-wrap" id="stageWrap">
             <div class="stage" id="stage">
                 <div class="empty">Your portrait will appear here.</div>
+                <canvas id="glCanvas" aria-label="ASCII art portrait"></canvas>
+                <label class="stage-toggle" for="holo">
+                    <span>Hologram</span>
+                    <span class="switch">
+                        <input type="checkbox" id="holo" checked>
+                        <i></i>
+                    </span>
+                </label>
                 <pre id="asciiOutput" aria-label="ASCII art portrait"></pre>
             </div>
+            <p class="hint" id="stageHint" hidden>Click or tap to drop ink. Drag to move around the photo, scroll or pinch to zoom, hover to tilt.</p>
+            <p class="hint" id="fxStatus" hidden></p>
         </div>
     </div>
 </div>
@@ -479,6 +546,13 @@
     const resetBtn = $('resetBtn');
     const frameBtn = $('frameBtn');
     const autoNote = $('autoNote');
+    const glCanvas = $('glCanvas');
+    const stageHint = $('stageHint');
+    const fxStatus = $('fxStatus');
+    const holoSwitch = $('holo');
+    const depthSlider = $('depth');
+    const swaySwitch = $('sway');
+    const gyroBtn = $('gyroBtn');
 
     const ASCII_CHARS = " .:-=+*#%@";
     const CELL_PX = 2.2;          // target width of one character in screen pixels, used to pick the detail level
@@ -494,6 +568,24 @@
     let animFrame = null;
     let charRatio = 0.6;
     let pending = null;
+    let previewDetail = null, settleTimer = null;   // coarser text while dragging or zooming big grids
+
+    // WebGL renderer and pointer-effect state
+    let gl = null, glProg = null, glVao = null, glBuf = null, glAtlas = null, glRAF = null;
+    const U = {};
+    let instData = null, instCount = 0, sceneCols = 1, sceneRows = 1;
+    let reveal = null;                     // { start, dur } while the ink animation runs
+    let zoomTarget = null, zoomRAF = null;
+    const zoomAnchor = { x: 0.5, y: 0.5 };
+
+    // Hologram: the current turn (yaw, pitch in radians) eases toward whatever the pointer, finger or phone asks for.
+    const holo = { yaw: 0, pitch: 0, vyaw: 0, vpitch: 0, ptr: null, gyro: null, lastInput: 0, lastT: 0, lastDraw: 0, nextGlitch: 4000, glitch: null };
+    const TILT_YAW = 0.75, TILT_PITCH = 0.5;     // how far the hologram can turn, in radians
+    const drops = [];                            // ink drops: { x, y, t } in canvas pixels
+    const dropArr = new Float32Array(32);
+    let gyroOn = false, gyroBase = null;
+    const GYRO_SIGN_X = -1, GYRO_SIGN_Y = 1;   // flip a sign if phone tilt feels backwards
+    let depthMap = null;                        // 0 = far, 1 = near, one value per character cell
 
     /* ======================================================
        Text sizing: the stage never changes size with detail
@@ -525,7 +617,7 @@
         output.style.top = Math.max(0, (stage.clientHeight - rows.length * lineH) / 2) + 'px';
     }
 
-    new ResizeObserver(fitText).observe(stage);
+    new ResizeObserver(() => { fitText(); requestDraw(); }).observe(stage);
 
     /* ======================================================
        Cropping (zoom) and drawing the cropped photo
@@ -729,10 +821,7 @@
         }
         const edge = clamp((grad / ((tw - 2) * (th - 2))) / 0.08, 0, 1);
 
-        const lit = 0.75 * Math.pow(mean, gamma) + 0.25 * m;
-        const brightness = clamp(Math.round((0.58 / Math.max(0.2, lit)) * 20) / 20, 0.8, 1.8);
-
-        return { lo, hi, gamma, contrast, brightness, edge };
+        return { lo, hi, gamma, contrast, edge };
     }
 
     async function analyze() {
@@ -824,7 +913,6 @@
         setSlider(zoomSlider, 'zoomValue', view.z, view.z.toFixed(1) + '×');
         setSlider(densitySlider, 'densityValue', detail);
         setSlider(contrastSlider, 'contrastValue', a.tone.contrast, a.tone.contrast.toFixed(1));
-        setSlider(brightnessSlider, 'brightnessValue', a.tone.brightness, a.tone.brightness.toFixed(2));
         autoLevelsCheckbox.checked = true;
 
         const note = a.method === 'manual'
@@ -838,7 +926,9 @@
 
         if (!manual) {
             invertCheckbox.checked = false;
-            auto = { view: { ...view }, detail, contrast: a.tone.contrast, brightness: a.tone.brightness, levels: { ...levels }, note };
+            brightnessSlider.value = 0;
+            showBrightness();
+            auto = { view: { ...view }, detail, contrast: a.tone.contrast, levels: { ...levels }, note };
         }
         buildAscii();
         showStatic();
@@ -847,10 +937,34 @@
     /* ======================================================
        Image -> ASCII
        ====================================================== */
+    // Soft blur so neighbouring characters sit at similar depths (a smooth relief, not noise).
+    function boxBlur(src, w, h, r) {
+        const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+        const inv = 1 / (2 * r + 1);
+        for (let y = 0; y < h; y++) {
+            const o = y * w;
+            let sum = 0;
+            for (let i = -r; i <= r; i++) sum += src[o + Math.min(w - 1, Math.max(0, i))];
+            for (let x = 0; x < w; x++) {
+                tmp[o + x] = sum * inv;
+                sum += src[o + Math.min(w - 1, x + r + 1)] - src[o + Math.max(0, x - r)];
+            }
+        }
+        for (let x = 0; x < w; x++) {
+            let sum = 0;
+            for (let i = -r; i <= r; i++) sum += tmp[Math.min(h - 1, Math.max(0, i)) * w + x];
+            for (let y = 0; y < h; y++) {
+                out[y * w + x] = sum * inv;
+                sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+            }
+        }
+        return out;
+    }
+
     function buildAscii() {
-        const detail = parseInt(densitySlider.value, 10);
+        const detail = previewDetail || parseInt(densitySlider.value, 10);
         const contrast = parseFloat(contrastSlider.value);
-        const brightness = parseFloat(brightnessSlider.value);
+        const brightGamma = Math.pow(2, -parseFloat(brightnessSlider.value) / 50);   // slider 0 = the automatic look
         const inverted = invertCheckbox.checked;
         const useLevels = autoLevelsCheckbox.checked;
         const range = Math.max(0.05, levels.hi - levels.lo);
@@ -863,6 +977,7 @@
         const px = cx.getImageData(0, 0, detail, height).data;
 
         const lines = [];
+        const bright = new Float32Array(detail * height);
         for (let y = 0; y < height; y++) {
             let line = "";
             for (let x = 0; x < detail; x++) {
@@ -872,17 +987,21 @@
                     g = clamp((g - levels.lo) / range, 0, 1);
                     g = Math.pow(g, levels.gamma);
                 }
-                g = clamp((g * brightness - 0.5) * contrast + 0.5, 0, 1);
+                if (brightGamma !== 1) g = Math.pow(g, brightGamma);
+                g = clamp((g - 0.5) * contrast + 0.5, 0, 1);
                 if (inverted) g = 1 - g;
+                bright[y * detail + x] = g;
                 line += ASCII_CHARS[Math.floor(g * (ASCII_CHARS.length - 1))];
             }
             lines.push(line);
         }
         rows = lines;
+        depthMap = boxBlur(bright, detail, height, Math.max(1, Math.round(detail / 150)));
         finalAscii = lines.join('\n');
     }
 
     function showStatic() {
+        if (gl) { glSetScene(null, 1); requestDraw(); return; }
         output.textContent = finalAscii;
         fitText();
     }
@@ -899,7 +1018,16 @@
         pending = requestAnimationFrame(() => { pending = null; refresh(); });
     }
 
+    // While dragging or zooming, big grids use fewer characters so it stays smooth, then sharpen when you stop.
+    function interactiveRefresh() {
+        clearTimeout(settleTimer);
+        previewDetail = parseInt(densitySlider.value, 10) > 400 ? 360 : null;
+        refresh();
+        if (previewDetail) settleTimer = setTimeout(() => { previewDetail = null; refresh(); }, 180);
+    }
+
     zoomSlider.addEventListener('input', () => {
+        zoomTarget = null;
         view.z = parseFloat(zoomSlider.value);
         $('zoomValue').textContent = view.z.toFixed(1) + '×';
         scheduleRefresh();
@@ -912,10 +1040,11 @@
         $('contrastValue').textContent = contrastSlider.value;
         scheduleRefresh();
     });
-    brightnessSlider.addEventListener('input', () => {
-        $('brightnessValue').textContent = parseFloat(brightnessSlider.value).toFixed(2);
-        scheduleRefresh();
-    });
+    function showBrightness() {
+        const v = parseInt(brightnessSlider.value, 10);
+        $('brightnessValue').textContent = v === 0 ? 'auto' : (v > 0 ? '+' : '') + v;
+    }
+    brightnessSlider.addEventListener('input', () => { showBrightness(); scheduleRefresh(); });
     autoLevelsCheckbox.addEventListener('change', scheduleRefresh);
     invertCheckbox.addEventListener('change', scheduleRefresh);
 
@@ -934,9 +1063,10 @@
         setSlider(zoomSlider, 'zoomValue', view.z, view.z.toFixed(1) + '×');
         setSlider(densitySlider, 'densityValue', auto.detail);
         setSlider(contrastSlider, 'contrastValue', auto.contrast, auto.contrast.toFixed(1));
-        setSlider(brightnessSlider, 'brightnessValue', auto.brightness, auto.brightness.toFixed(2));
         autoLevelsCheckbox.checked = true;
         invertCheckbox.checked = false;
+        brightnessSlider.value = 0;
+        showBrightness();
         buildAscii();
         showStatic();
     });
@@ -953,6 +1083,8 @@
             stopAnimation();
             source = makeSource(img);
             stage.classList.add('has-image');
+            stageHint.hidden = false;
+            fxStatus.hidden = false;
             controls.disabled = false;
             $('dropTitle').textContent = file.name;
             $('dropHint').textContent = 'Choose or drop another image';
@@ -981,6 +1113,7 @@
     function stopAnimation() {
         if (animFrame) cancelAnimationFrame(animFrame);
         animFrame = null;
+        if (reveal) { reveal = null; requestDraw(); }
         drawBtn.textContent = 'Play animation';
     }
 
@@ -1028,6 +1161,15 @@
                 arrival[r * C + c] = t;
                 if (t > maxT) maxT = t;
             }
+        }
+
+        if (gl) {
+            // GPU path: the arrival time of every character goes to the shader, which reveals them as time passes.
+            glSetScene(arrival, maxT);
+            reveal = { start: performance.now(), dur: parseFloat(durationSlider.value) * 1000 };
+            drawBtn.textContent = 'Stop and reveal';
+            requestDraw();
+            return;
         }
 
         const B = 1000;
@@ -1079,7 +1221,7 @@
     }
 
     drawBtn.addEventListener('click', () => {
-        if (animFrame) { stopAnimation(); showStatic(); }
+        if (animFrame || reveal) { stopAnimation(); showStatic(); }
         else play();
     });
 
@@ -1096,6 +1238,606 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+
+    /* ======================================================
+       WebGL renderer: every character is its own particle
+       ====================================================== */
+    const GL_VERT = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec4 aInst;      // column, row, glyph, arrival time
+layout(location = 2) in float aDepth;    // 0 = far, 1 = near (from brightness)
+uniform vec2 uRes;
+uniform vec2 uCell;
+uniform float uTop;
+uniform float uReveal;
+uniform vec2 uRot;                       // hologram yaw, pitch (radians)
+uniform float uDepth;                    // relief depth in pixels
+uniform float uCam;                      // camera distance in pixels
+uniform float uHolo;                     // 1 when the hologram is on
+uniform float uTime;                     // seconds
+uniform vec3 uGlitch;                    // row, half height in rows, sideways shift in pixels
+uniform int uND;
+uniform vec4 uDrops[8];                  // ink drops: x, y, age in seconds
+out vec3 vUV;
+out float vAlpha;
+out float vDepth;
+out float vGlow;
+out float vScan;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+void main() {
+    float k = clamp((uReveal - aInst.w) / 0.03, 0.0, 1.0);
+    if (k <= 0.0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vUV = vec3(0.0);
+        vAlpha = 0.0;
+        vDepth = 0.0;
+        vGlow = 0.0;
+        vScan = 0.0;
+        return;
+    }
+
+    vec2 cell = aInst.xy;
+    vec2 base = vec2((cell.x + 0.5) * uCell.x, uTop + (cell.y + 0.5) * uCell.y);
+    if (abs(cell.y - uGlitch.x) < uGlitch.y) base.x += uGlitch.z;
+
+    // Ink drops: a ring spreads outward, lifting the characters it passes and making them glow.
+    float wave = 0.0;
+    float glow = 0.0;
+    vec2 radial = vec2(0.0);
+    for (int i = 0; i < 8; i++) {
+        if (i >= uND) break;
+        vec2 d = base - uDrops[i].xy;
+        float dist = length(d) + 0.001;
+        float age = uDrops[i].z;
+        float life = clamp(1.0 - age / 3.2, 0.0, 1.0);
+        float damp = life * life;
+        float front = age * 0.55 * uRes.x;
+        float width = 0.055 * uRes.x * (1.0 + age * 0.35);
+        float xr = (dist - front) / width;
+        float env = exp(-xr * xr);
+        float osc = cos(xr * 2.2);
+        wave += env * osc * damp;
+        glow += env * damp;
+        radial += (d / dist) * env * osc * damp;
+        float hit = exp(-dist * dist / (0.0012 * uRes.x * uRes.x)) * exp(-age * 5.0);
+        glow += hit;
+        wave += hit * 1.5;
+    }
+    base += radial * 0.02 * uRes.x;
+    glow = min(glow, 1.0);
+
+    // A bright band sweeps down the portrait every few seconds.
+    float sy = (base.y / uRes.y - fract(uTime * 0.16)) / 0.03;
+    float scan = exp(-sy * sy) * uHolo;
+
+    // Hologram: brighter characters stand out of the page, then the whole relief turns.
+    float zRel = (aDepth - 0.5) * uDepth + wave * 0.2 * uRes.x + scan * 0.03 * uRes.x;
+    vec3 P = vec3(base - 0.5 * uRes, zRel);
+    float cyw = cos(uRot.x);
+    float syw = sin(uRot.x);
+    float cpt = cos(uRot.y);
+    float spt = sin(uRot.y);
+    float x1 = P.x * cyw + P.z * syw;
+    float z1 = -P.x * syw + P.z * cyw;
+    float y1 = P.y * cpt - z1 * spt;
+    float z2 = P.y * spt + z1 * cpt;
+    float s3 = uCam / max(0.2 * uCam, uCam - z2);
+    vec2 center = 0.5 * uRes + vec2(x1, y1) * s3;
+
+    float grow = 1.0 + 0.5 * glow + 0.5 * scan;
+    vec2 p = center + (aCorner - 0.5) * uCell * k * s3 * grow;
+
+    // Now and then a row of characters flickers.
+    float flick = step(0.965, hash(vec2(cell.y, floor(uTime * 14.0))));
+
+    gl_Position = vec4(p.x / uRes.x * 2.0 - 1.0, 1.0 - p.y / uRes.y * 2.0, 0.0, 1.0);
+    vUV = vec3(aCorner, aInst.z);
+    vAlpha = k * (1.0 - 0.5 * flick * uHolo);
+    vDepth = aDepth;
+    vGlow = glow;
+    vScan = scan;
+}`;
+
+    const GL_FRAG = `#version 300 es
+precision highp float;
+uniform highp sampler2DArray uAtlas;
+uniform vec3 uColor;
+uniform vec3 uAccent;
+uniform float uHolo;
+in vec3 vUV;
+in float vAlpha;
+in float vDepth;
+in float vGlow;
+in float vScan;
+out vec4 outColor;
+
+void main() {
+    float a = texture(uAtlas, vUV).a;
+    // Hologram look: far characters cool blue and dim, near ones bright and almost white.
+    vec3 holoCol = mix(vec3(0.30, 0.48, 0.95), vec3(0.90, 0.97, 1.0), vDepth);
+    vec3 col = mix(uColor, holoCol, uHolo * 0.9);
+    col = mix(col, vec3(0.75, 0.90, 1.0), vScan * 0.7);
+    col = mix(col, uAccent, vGlow * 0.85);
+    float fade = mix(1.0, 0.55 + 0.45 * vDepth, uHolo);
+    float boost = 1.0 + 0.6 * vGlow + 0.5 * vScan;
+    outColor = vec4(col, min(1.0, a * vAlpha * fade * boost));
+}`;
+
+    const GL_LUT = new Uint8Array(128);
+    ASCII_CHARS.split('').forEach((ch, i) => { GL_LUT[ch.charCodeAt(0)] = i; });
+
+    function glCompile(type, src) {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+        return sh;
+    }
+
+    // One texture layer per character, drawn with the same monospace font the text mode uses.
+    function glBuildAtlas() {
+        const GW = 32, GH = 64, n = ASCII_CHARS.length;
+        if (glAtlas) gl.deleteTexture(glAtlas);
+        glAtlas = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, glAtlas);
+        gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 7, gl.RGBA8, GW, GH, n);
+        const c = document.createElement('canvas');
+        c.width = GW; c.height = GH;
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff';
+        g.font = (GW / charRatio) + 'px ' + getComputedStyle(output).fontFamily;
+        g.textBaseline = 'middle';
+        for (let i = 1; i < n; i++) {
+            g.clearRect(0, 0, GW, GH);
+            g.fillText(ASCII_CHARS[i], 0, GH / 2);
+            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, GW, GH, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+        }
+        gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+
+    function initGL() {
+        try {
+            gl = glCanvas.getContext('webgl2', { alpha: false, antialias: false });
+            if (!gl) { fxStatus.textContent = 'Effects off: this browser does not provide WebGL2.'; return false; }
+            const prog = gl.createProgram();
+            gl.attachShader(prog, glCompile(gl.VERTEX_SHADER, GL_VERT));
+            gl.attachShader(prog, glCompile(gl.FRAGMENT_SHADER, GL_FRAG));
+            gl.linkProgram(prog);
+            if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+            glProg = prog;
+            ['uRes', 'uCell', 'uTop', 'uReveal', 'uAtlas', 'uColor', 'uAccent', 'uRot', 'uDepth', 'uCam', 'uHolo', 'uTime', 'uGlitch', 'uND', 'uDrops']
+                .forEach(name => { U[name] = gl.getUniformLocation(prog, name); });
+
+            glVao = gl.createVertexArray();
+            gl.bindVertexArray(glVao);
+            const corner = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, corner);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+            gl.enableVertexAttribArray(0);
+            gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+            glBuf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, glBuf);
+            gl.enableVertexAttribArray(1);
+            gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 20, 0);
+            gl.vertexAttribDivisor(1, 1);
+            gl.enableVertexAttribArray(2);
+            gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 20, 16);
+            gl.vertexAttribDivisor(2, 1);
+
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            glBuildAtlas();
+
+            glCanvas.style.display = 'block';
+            output.style.display = 'none';
+            fxStatus.textContent = reduceMotion.matches
+                ? 'Sway is paused because your system is set to reduce motion.'
+                : '';
+            return true;
+        } catch (err) {
+            console.warn('WebGL is not available, falling back to plain text.', err);
+            fxStatus.textContent = 'Effects off: ' + String(err && err.message || err).slice(0, 160);
+            gl = null;
+            glCanvas.style.display = 'none';
+            output.style.display = '';
+            return false;
+        }
+    }
+
+    // Uploads one instance per visible character, sorted far to near so nearer characters draw on top.
+    function glSetScene(arrival, maxT) {
+        const R = rows.length, C = rows[0].length;
+        const NB = 48;
+        const starts = new Uint32Array(NB + 1);
+        for (let r = 0; r < R; r++) {
+            const line = rows[r];
+            for (let c = 0; c < C; c++) {
+                if (!GL_LUT[line.charCodeAt(c)]) continue;          // spaces draw nothing
+                const d = depthMap ? depthMap[r * C + c] : 0.5;
+                starts[Math.min(NB - 1, (d * NB) | 0) + 1]++;
+            }
+        }
+        for (let i = 0; i < NB; i++) starts[i + 1] += starts[i];
+        const total = starts[NB];
+        const need = total * 5;
+        if (!instData || instData.length < need) instData = new Float32Array(need);
+        for (let r = 0; r < R; r++) {
+            const line = rows[r];
+            for (let c = 0; c < C; c++) {
+                const g = GL_LUT[line.charCodeAt(c)];
+                if (!g) continue;
+                const d = depthMap ? depthMap[r * C + c] : 0.5;
+                const o = starts[Math.min(NB - 1, (d * NB) | 0)]++ * 5;
+                instData[o] = c;
+                instData[o + 1] = r;
+                instData[o + 2] = g;
+                instData[o + 3] = arrival ? arrival[r * C + c] / maxT : 0;
+                instData[o + 4] = d;
+            }
+        }
+        instCount = total;
+        sceneCols = C;
+        sceneRows = R;
+        gl.bindBuffer(gl.ARRAY_BUFFER, glBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, instData.subarray(0, need), gl.DYNAMIC_DRAW);
+    }
+
+    function requestDraw() {
+        if (gl && !glRAF) glRAF = requestAnimationFrame(glFrame);
+    }
+
+    let glChecked = false;
+    function glFail(msg) {
+        gl = null;
+        glCanvas.style.display = 'none';
+        output.style.display = '';
+        fxStatus.textContent = 'Effects off: ' + msg + ' Showing plain text instead.';
+        if (rows.length) showStatic();
+    }
+
+    function glFrame() {
+        try {
+            glFrameInner();
+            if (!glChecked && gl && instCount) {
+                glChecked = true;
+                const code = gl.getError();
+                if (code) glFail('WebGL reported error ' + code + '.');
+            }
+        } catch (err) {
+            console.warn(err);
+            glFail(String(err && err.message || err).slice(0, 160));
+        }
+    }
+
+    function glFrameInner() {
+        glRAF = null;
+        if (!gl || !rows.length) return;
+        const now = performance.now();
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(1, Math.round(stage.clientWidth * dpr));
+        const h = Math.max(1, Math.round(stage.clientHeight * dpr));
+        let resized = false;
+        if (glCanvas.width !== w || glCanvas.height !== h) { glCanvas.width = w; glCanvas.height = h; resized = true; }
+
+        let more = false;
+        let uReveal = 2;
+        if (reveal) {
+            const p = clamp((now - reveal.start) / reveal.dur, 0, 1);
+            if (p >= 1) {
+                reveal = null;
+                drawBtn.textContent = 'Play animation';
+            } else {
+                uReveal = p * 1.03;
+                more = true;
+            }
+        }
+
+        // Hologram: ease the turn toward the pointer or finger, else the phone's tilt, else a slow sway.
+        const dt = holo.lastT ? Math.min(0.1, (now - holo.lastT) / 1000) : 0.016;
+        holo.lastT = now;
+        let tYaw = 0, tPitch = 0, holoMotion = false;
+        if (holoSwitch.checked) {
+            if (holo.ptr) { tYaw = holo.ptr.yaw; tPitch = holo.ptr.pitch; }
+            else if (gyroOn && holo.gyro) { tYaw = holo.gyro.yaw; tPitch = holo.gyro.pitch; holoMotion = true; }
+            else if (swaySwitch.checked && !reduceMotion.matches && now - holo.lastInput > 1500) {
+                tYaw = 0.26 * Math.sin(now / 1000 * 0.7);
+                tPitch = 0.09 * Math.sin(now / 1000 * 0.5 + 1);
+                holoMotion = true;
+            }
+        }
+        // A slightly bouncy spring, so it feels like a physical object instead of a slow ease.
+        const sdt = Math.min(dt, 0.04);
+        holo.vyaw += ((tYaw - holo.yaw) * 140 - holo.vyaw * 15) * sdt;
+        holo.vpitch += ((tPitch - holo.pitch) * 140 - holo.vpitch * 15) * sdt;
+        holo.yaw += holo.vyaw * sdt;
+        holo.pitch += holo.vpitch * sdt;
+        if (Math.abs(tYaw - holo.yaw) > 0.002 || Math.abs(tPitch - holo.pitch) > 0.002 ||
+            Math.abs(holo.vyaw) > 0.01 || Math.abs(holo.vpitch) > 0.01) more = true;
+        if (holoMotion) more = true;
+
+        // Ink drops fade out after about three seconds.
+        for (let i = drops.length - 1; i >= 0; i--) if (now - drops[i].t > 3200) drops.splice(i, 1);
+        let nd = 0;
+        for (let i = drops.length - 1; i >= 0 && nd < 8; i--, nd++) {
+            dropArr[nd * 4] = drops[i].x;
+            dropArr[nd * 4 + 1] = drops[i].y;
+            dropArr[nd * 4 + 2] = (now - drops[i].t) / 1000;
+            dropArr[nd * 4 + 3] = 1;
+        }
+        if (drops.length) more = true;
+
+        // The hologram scans and glitches on its own, which needs steady frames.
+        const ambient = holoSwitch.checked && !reduceMotion.matches;
+        if (ambient) {
+            more = true;
+            if (now > holo.nextGlitch) {
+                holo.glitch = { row: Math.random() * sceneRows, half: 1 + Math.random() * sceneRows * 0.025, shift: (Math.random() - 0.5) * 0.05 * w, until: now + 140 };
+                holo.nextGlitch = now + 3500 + Math.random() * 5000;
+            }
+        }
+
+        // Ambient motion alone does not need 60 frames a second: draw about 30 to save battery.
+        if (ambient && !resized && !reveal && !holo.ptr && !drops.length && now - holo.lastDraw < 33) {
+            requestDraw();
+            return;
+        }
+        holo.lastDraw = now;
+
+        gl.viewport(0, 0, w, h);
+        gl.clearColor(5 / 255, 6 / 255, 10 / 255, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (instCount) {
+            const cellW = w / sceneCols, cellH = cellW * 2;
+            gl.useProgram(glProg);
+            gl.bindVertexArray(glVao);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, glAtlas);
+            gl.uniform1i(U.uAtlas, 0);
+            gl.uniform2f(U.uRes, w, h);
+            gl.uniform2f(U.uCell, cellW, cellH);
+            gl.uniform1f(U.uTop, (h - sceneRows * cellH) / 2);
+            gl.uniform1f(U.uReveal, uReveal);
+            gl.uniform3f(U.uColor, 0.933, 0.949, 0.973);
+            const holoOn = holoSwitch.checked;
+            gl.uniform2f(U.uRot, holoOn ? holo.yaw : 0, holoOn ? holo.pitch : 0);
+            gl.uniform1f(U.uDepth, holoOn ? (parseFloat(depthSlider.value) / 100) * 0.8 * w : 0);
+            gl.uniform1f(U.uCam, 1.7 * w);
+            gl.uniform1f(U.uHolo, holoOn ? 1 : 0);
+            gl.uniform3f(U.uAccent, 0.553, 0.612, 1.0);
+            gl.uniform1f(U.uTime, now / 1000);
+            const gl2 = ambient && holo.glitch && now < holo.glitch.until ? holo.glitch : null;
+            gl.uniform3f(U.uGlitch, gl2 ? gl2.row : -10, gl2 ? gl2.half : 0, gl2 ? gl2.shift : 0);
+            gl.uniform1i(U.uND, nd);
+            gl.uniform4fv(U.uDrops, dropArr);
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instCount);
+        }
+        if (more) requestDraw();
+    }
+
+    /* ---------- Pointer: characters run away from it ---------- */
+    /* ---------- Pointer: tap to drop ink, drag to move, pinch to zoom, hover to tilt ---------- */
+    const pointers = new Map();            // pointers currently pressed on the stage
+    let pinchDist = 0, panRAF = null, panDX = 0, panDY = 0;
+    let press = null;                      // the press that might turn out to be a tap
+
+    function tiltFrom(e) {
+        if (!gl) return;
+        const r = glCanvas.getBoundingClientRect();
+        if (!r.width) return;
+        holo.ptr = {
+            yaw: (clamp((e.clientX - r.left) / r.width, 0, 1) - 0.5) * 2 * TILT_YAW,
+            pitch: (0.5 - clamp((e.clientY - r.top) / r.height, 0, 1)) * 2 * TILT_PITCH
+        };
+        holo.lastInput = performance.now();
+        requestDraw();
+    }
+
+    // Finds where on the flat photo a screen point lands, undoing the current tilt (about the middle depth).
+    function unproject(sx, sy) {
+        const w = glCanvas.width, h = glCanvas.height;
+        if (!holoSwitch.checked) return { x: sx, y: sy };
+        const cam = 1.7 * w;
+        const cyw = Math.cos(holo.yaw), syw = Math.sin(holo.yaw);
+        const cpt = Math.cos(holo.pitch), spt = Math.sin(holo.pitch);
+        const tx = sx - w / 2, ty = sy - h / 2;
+        let x = tx, y = ty;
+        for (let i = 0; i < 5; i++) {
+            const z1 = -x * syw;
+            const z2 = y * spt + z1 * cpt;
+            const s3 = cam / Math.max(0.2 * cam, cam - z2);
+            x = (tx / s3) / cyw;
+            y = ((ty / s3) + z1 * spt) / cpt;
+        }
+        return { x: x + w / 2, y: y + h / 2 };
+    }
+
+    function addDrop(clientX, clientY) {
+        if (!gl) return;
+        const r = glCanvas.getBoundingClientRect();
+        if (!r.width) return;
+        const k = glCanvas.width / r.width;
+        const p = unproject((clientX - r.left) * k, (clientY - r.top) * k);
+        drops.push({ x: p.x, y: p.y, t: performance.now() });
+        if (drops.length > 8) drops.shift();
+        requestDraw();
+    }
+
+    // Moves the crop so the photo follows the pointer.
+    function applyPan() {
+        panRAF = null;
+        if (!source) return;
+        const rect = stage.getBoundingClientRect();
+        const c = getCrop();
+        view.cx -= panDX * (c.sw / rect.width);
+        view.cy -= panDY * (c.sh / rect.height);
+        panDX = panDY = 0;
+        const c2 = getCrop();              // store the clamped centre so there is no dead drag at the photo's edge
+        view.cx = c2.sx + c2.sw / 2;
+        view.cy = c2.sy + c2.sh / 2;
+        interactiveRefresh();
+    }
+
+    function pinchInfo() {
+        const [a, b] = Array.from(pointers.values());
+        return { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    }
+
+    stage.addEventListener('pointerdown', (e) => {
+        if (!source || e.target.closest('.stage-toggle')) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        stage.setPointerCapture(e.pointerId);
+        stage.classList.add('dragging');
+        panDX = panDY = 0;
+        if (pointers.size === 1) press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+        else if (press) press.moved = true;           // a second finger means pinching, not tapping
+        if (pointers.size === 2) pinchDist = pinchInfo().d;
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+        if (!source) return;
+        const prev = pointers.get(e.pointerId);
+        if (!prev) {                                   // hovering, not pressing
+            if (e.pointerType !== 'touch') tiltFrom(e);
+            return;
+        }
+        if (press && press.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.moved = true;
+        if (pointers.size === 1 && press && press.moved) {
+            panDX += e.clientX - prev.x;
+            panDY += e.clientY - prev.y;
+            if (!panRAF) panRAF = requestAnimationFrame(applyPan);
+        }
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointers.size === 2) {
+            const p = pinchInfo();
+            if (pinchDist > 0) {
+                const rect = stage.getBoundingClientRect();
+                zoomAnchor.x = clamp((p.mx - rect.left) / rect.width, 0, 1);
+                zoomAnchor.y = clamp((p.my - rect.top) / rect.height, 0, 1);
+                zoomTarget = clamp((zoomTarget === null ? view.z : zoomTarget) * (p.d / pinchDist), 1, 6);
+                if (!zoomRAF) zoomRAF = requestAnimationFrame(zoomTick);
+            }
+            pinchDist = p.d;
+        }
+    });
+
+    function endPointer(e) {
+        if (!pointers.delete(e.pointerId)) return;
+        pinchDist = 0;
+        if (!pointers.size) stage.classList.remove('dragging');
+    }
+
+    stage.addEventListener('pointerup', (e) => {
+        const isTap = press && press.id === e.pointerId && !press.moved && performance.now() - press.t < 500;
+        if (isTap) addDrop(e.clientX, e.clientY);
+        if (press && press.id === e.pointerId) press = null;
+        endPointer(e);
+    });
+    stage.addEventListener('pointercancel', (e) => {
+        if (press && press.id === e.pointerId) press = null;
+        endPointer(e);
+    });
+    stage.addEventListener('pointerleave', () => {
+        if (pointers.size) return;
+        holo.ptr = null;
+        holo.lastInput = performance.now();
+        requestDraw();
+    });
+
+    /* ---------- Scroll wheel: smooth zoom toward the pointer ---------- */
+    function zoomTick() {
+        zoomRAF = null;
+        if (!source || zoomTarget === null) return;
+        const diff = zoomTarget - view.z;
+        const z2 = Math.abs(diff) < 0.004 ? zoomTarget : view.z + diff * 0.3;
+
+        const iw = source.width, ih = source.height;
+        const old = getCrop();
+        const baseH = Math.min(ih, iw / view.a);
+        const h2 = baseH / z2, w2 = h2 * view.a;
+        const fx = old.sx + zoomAnchor.x * old.sw;       // the photo point under the pointer stays under it
+        const fy = old.sy + zoomAnchor.y * old.sh;
+        const sx2 = clamp(fx - zoomAnchor.x * w2, 0, iw - w2);
+        const sy2 = clamp(fy - zoomAnchor.y * h2, 0, ih - h2);
+        view.z = z2;
+        view.cx = sx2 + w2 / 2;
+        view.cy = sy2 + h2 / 2;
+        zoomSlider.value = z2;
+        $('zoomValue').textContent = z2.toFixed(1) + '×';
+        interactiveRefresh();
+
+        if (z2 === zoomTarget) zoomTarget = null;
+        else zoomRAF = requestAnimationFrame(zoomTick);
+    }
+
+    stage.addEventListener('wheel', (e) => {
+        if (!source) return;
+        e.preventDefault();
+        let dy = e.deltaY;
+        if (e.deltaMode === 1) dy *= 16;
+        else if (e.deltaMode === 2) dy *= 100;
+        const r = stage.getBoundingClientRect();
+        zoomAnchor.x = clamp((e.clientX - r.left) / r.width, 0, 1);
+        zoomAnchor.y = clamp((e.clientY - r.top) / r.height, 0, 1);
+        zoomTarget = clamp((zoomTarget === null ? view.z : zoomTarget) * Math.exp(-dy * 0.0015), 1, 6);
+        if (!zoomRAF) zoomRAF = requestAnimationFrame(zoomTick);
+    }, { passive: false });
+
+    /* ---------- Hologram controls and phone tilt ---------- */
+    function syncHoloControls() {
+        const on = holoSwitch.checked;
+        depthSlider.disabled = !on;
+        swaySwitch.disabled = !on;
+        gyroBtn.disabled = !on;
+        requestDraw();
+    }
+    holoSwitch.addEventListener('change', syncHoloControls);
+    swaySwitch.addEventListener('change', requestDraw);
+    depthSlider.addEventListener('input', () => {
+        $('depthValue').textContent = depthSlider.value;
+        requestDraw();
+    });
+
+    function onOrient(e) {
+        if (e.beta === null || e.gamma === null) return;
+        gyroGotData = true;
+        if (!gyroBase) gyroBase = { beta: e.beta, gamma: e.gamma };   // wherever you hold it first is "straight on"
+        const dx = clamp((e.gamma - gyroBase.gamma) / 25, -1, 1);
+        const dy = clamp((e.beta - gyroBase.beta) / 25, -1, 1);
+        holo.gyro = { yaw: GYRO_SIGN_X * dx * TILT_YAW, pitch: GYRO_SIGN_Y * dy * TILT_PITCH };
+        holo.lastInput = performance.now();
+        requestDraw();
+    }
+
+    let gyroGotData = false;
+    if ('DeviceOrientationEvent' in window && window.matchMedia('(pointer: coarse)').matches) gyroBtn.hidden = false;
+
+    gyroBtn.addEventListener('click', async () => {
+        if (gyroOn) { gyroBase = null; gyroBtn.textContent = 'Motion tilt on (tap to recentre)'; return; }
+        try {
+            // iPhones ask for permission, and only from a tap.
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                const res = await DeviceOrientationEvent.requestPermission();
+                if (res !== 'granted') { fxStatus.textContent = 'Motion access was not allowed, so tilt with a finger instead.'; return; }
+            }
+            gyroOn = true;
+            gyroBase = null;
+            window.addEventListener('deviceorientation', onOrient);
+            gyroBtn.textContent = 'Motion tilt on (tap to recentre)';
+            setTimeout(() => {
+                if (!gyroGotData) fxStatus.textContent = 'No motion data arrived. Phones only share it on pages opened over HTTPS, so host the page or tilt with a finger.';
+            }, 1800);
+        } catch (err) {
+            fxStatus.textContent = 'Motion tilt is not available: ' + String(err && err.message || err).slice(0, 120);
+        }
     });
 
     // Draws the ASCII as real glyphs on a 3840 px tall canvas, so it stays sharp at any zoom.
@@ -1291,7 +2033,8 @@
     frameBtn.addEventListener('click', openFrameEditor);
 
     measureCharRatio();
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measureCharRatio(); fitText(); });
+    initGL();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measureCharRatio(); fitText(); if (gl) { glBuildAtlas(); requestDraw(); } });
     window.addEventListener('resize', fitText);
 </script>
 </body>
