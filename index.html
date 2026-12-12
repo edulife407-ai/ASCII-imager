@@ -383,6 +383,10 @@
                         <label for="contrast">Contrast <output id="contrastValue">1.5</output></label>
                         <input type="range" id="contrast" min="0.5" max="3" step="0.1" value="1.5">
                     </div>
+                    <div class="control">
+                        <label for="brightness">Brightness <output id="brightnessValue">1.00</output></label>
+                        <input type="range" id="brightness" min="0.5" max="2.5" step="0.05" value="1">
+                    </div>
                     <div class="switch-row">
                         <label for="autoLevels">Auto brightness</label>
                         <span class="switch">
@@ -464,6 +468,7 @@
     const zoomSlider = $('zoom');
     const densitySlider = $('density');
     const contrastSlider = $('contrast');
+    const brightnessSlider = $('brightness');
     const autoLevelsCheckbox = $('autoLevels');
     const invertCheckbox = $('invert');
     const blobSlider = $('blob');
@@ -724,7 +729,10 @@
         }
         const edge = clamp((grad / ((tw - 2) * (th - 2))) / 0.08, 0, 1);
 
-        return { lo, hi, gamma, contrast, edge };
+        const lit = 0.75 * Math.pow(mean, gamma) + 0.25 * m;
+        const brightness = clamp(Math.round((0.58 / Math.max(0.2, lit)) * 20) / 20, 0.8, 1.8);
+
+        return { lo, hi, gamma, contrast, brightness, edge };
     }
 
     async function analyze() {
@@ -816,6 +824,7 @@
         setSlider(zoomSlider, 'zoomValue', view.z, view.z.toFixed(1) + '×');
         setSlider(densitySlider, 'densityValue', detail);
         setSlider(contrastSlider, 'contrastValue', a.tone.contrast, a.tone.contrast.toFixed(1));
+        setSlider(brightnessSlider, 'brightnessValue', a.tone.brightness, a.tone.brightness.toFixed(2));
         autoLevelsCheckbox.checked = true;
 
         const note = a.method === 'manual'
@@ -829,7 +838,7 @@
 
         if (!manual) {
             invertCheckbox.checked = false;
-            auto = { view: { ...view }, detail, contrast: a.tone.contrast, levels: { ...levels }, note };
+            auto = { view: { ...view }, detail, contrast: a.tone.contrast, brightness: a.tone.brightness, levels: { ...levels }, note };
         }
         buildAscii();
         showStatic();
@@ -841,6 +850,7 @@
     function buildAscii() {
         const detail = parseInt(densitySlider.value, 10);
         const contrast = parseFloat(contrastSlider.value);
+        const brightness = parseFloat(brightnessSlider.value);
         const inverted = invertCheckbox.checked;
         const useLevels = autoLevelsCheckbox.checked;
         const range = Math.max(0.05, levels.hi - levels.lo);
@@ -862,7 +872,7 @@
                     g = clamp((g - levels.lo) / range, 0, 1);
                     g = Math.pow(g, levels.gamma);
                 }
-                g = clamp((g - 0.5) * contrast + 0.5, 0, 1);
+                g = clamp((g * brightness - 0.5) * contrast + 0.5, 0, 1);
                 if (inverted) g = 1 - g;
                 line += ASCII_CHARS[Math.floor(g * (ASCII_CHARS.length - 1))];
             }
@@ -902,6 +912,10 @@
         $('contrastValue').textContent = contrastSlider.value;
         scheduleRefresh();
     });
+    brightnessSlider.addEventListener('input', () => {
+        $('brightnessValue').textContent = parseFloat(brightnessSlider.value).toFixed(2);
+        scheduleRefresh();
+    });
     autoLevelsCheckbox.addEventListener('change', scheduleRefresh);
     invertCheckbox.addEventListener('change', scheduleRefresh);
 
@@ -920,6 +934,7 @@
         setSlider(zoomSlider, 'zoomValue', view.z, view.z.toFixed(1) + '×');
         setSlider(densitySlider, 'densityValue', auto.detail);
         setSlider(contrastSlider, 'contrastValue', auto.contrast, auto.contrast.toFixed(1));
+        setSlider(brightnessSlider, 'brightnessValue', auto.brightness, auto.brightness.toFixed(2));
         autoLevelsCheckbox.checked = true;
         invertCheckbox.checked = false;
         buildAscii();
